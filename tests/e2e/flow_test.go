@@ -207,6 +207,31 @@ func TestBridge(t *testing.T) {
 		}) {
 			t.Error("Bea's reading did not show here")
 		}
+		// Read in another app there: read here too, also when that app keeps it private, and only up to that message.
+		for i, kind := range []event.ReceiptType{event.ReceiptTypeRead, event.ReceiptTypeReadPrivate} {
+			text := fmt.Sprintf("read elsewhere %d", i)
+			readThere := bea.send(thereRoom, event.EventMessage, &event.MessageEventContent{MsgType: event.MsgText, Body: text})
+			bea.send(thereRoom, event.EventMessage, &event.MessageEventContent{MsgType: event.MsgText, Body: fmt.Sprintf("newer than %d", i)})
+			var here map[string]any
+			if !until(wait, func() bool {
+				here = c.find(dm, isBody(text))
+				return here != nil && c.find(dm, isBody(fmt.Sprintf("newer than %d", i))) != nil
+			}) {
+				t.Fatal("the message to read elsewhere never came")
+			}
+			must(t, e.there.call("POST", "/_matrix/client/v3/rooms/"+url.PathEscape(string(thereRoom))+"/receipt/"+string(kind)+"/"+url.PathEscape(string(readThere)), map[string]any{}, nil))
+			if !until(wait, func() bool {
+				for _, evt := range c.roomEphemeral(dm) {
+					content, _ := evt["content"].(map[string]any)
+					if evt["type"] == "m.receipt" && strings.Contains(mustJSON(content[str(here, "event_id")]), c.userID) {
+						return true
+					}
+				}
+				return false
+			}) {
+				t.Errorf("read there by %s did not show as read here", kind)
+			}
+		}
 		_, _ = bea.client.UserTyping(ctx, thereRoom, true, 20*time.Second)
 		if !until(wait, func() bool {
 			for _, evt := range c.roomEphemeral(dm) {

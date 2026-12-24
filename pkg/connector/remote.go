@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -132,8 +133,19 @@ func (mc *MatrixClient) onReceipt(ctx context.Context, evt *event.Event) {
 	if mc.isBridge(ctx, evt.RoomID) {
 		return
 	}
+	me := mc.meta().UserID
 	for target, kinds := range *evt.Content.AsReceipt() {
-		for user, receipt := range kinds[event.ReceiptTypeRead] {
+		readers := maps.Clone(kinds[event.ReceiptTypeRead])
+		// Someone who hides their reading there sends it as private, which only their own devices see: it is read here too.
+		if private, ok := kinds[event.ReceiptTypeReadPrivate][me]; ok {
+			if readers == nil {
+				readers = map[id.UserID]event.ReadReceipt{}
+			}
+			if private.Timestamp.After(readers[me].Timestamp) {
+				readers[me] = private
+			}
+		}
+		for user, receipt := range readers {
 			mc.UserLogin.QueueRemoteEvent(&simplevent.Receipt{
 				EventMeta: simplevent.EventMeta{
 					Type: bridgev2.RemoteEventReadReceipt, PortalKey: portalKey(evt.RoomID, mc.UserLogin),
